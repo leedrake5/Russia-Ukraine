@@ -37,6 +37,9 @@ Ukranian and Russian equipment losses started of equivalent, but Russians quickl
 ![alt text](https://raw.githubusercontent.com/leedrake5/Russia-Ukraine/master/Plots/current_ratio.jpg?)
 The evolving ratio of losses increased sharply to Ukraine's favor, though early swings are impacted by Oryx and his team keeping up with data. The ratio stabilized around ~3.5 for most of the first few months of fighting, and reached as high as 4:1 following the Kharkiv Offensive. After that ratios declined to ~3.12 by the start of 2023. 
 
+![Monthly losses and 90-day loss ratio](https://raw.githubusercontent.com/leedrake5/Russia-Ukraine/master/Plots/current_rate.jpg?)
+Losses per month for each side, averaged over the last 90 days, and the ratio between them. The ratio chart above covers the whole war, so recent months barely move it; the black line here covers only the last 90 days. Trucks, reconnaissance drones and unmanned ground vehicles are left out, because in May 2026 Oryx recounted trucks and stopped including the other two in its totals.
+
 ## Maps
 Map data is provided using a Google maps base layer with troop locations from [Henry Schlottman](https://twitter.com/HN_Schlottman)'s [GitHub repo](https://github.com/simonhuwiler/uawardata). Fire data comes from [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov) VIIRS satellite.  
 

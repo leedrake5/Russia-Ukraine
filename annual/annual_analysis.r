@@ -415,7 +415,7 @@ compute_monthly_losses <- function(files, types, label) {
   }), use.names = TRUE, fill = TRUE)
   daily <- unique(daily, by = c("country", "src_date"))
   setorder(daily, country, src_date)
-  daily[, lost := cum - shift(cum), by = country]
+  daily[, lost := cum - data.table::shift(cum), by = country]
   daily <- daily[!is.na(lost) & lost >= 0]
   daily[, `:=`(year = lubridate::year(src_date),
                month = lubridate::month(src_date))]

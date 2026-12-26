@@ -16,7 +16,7 @@ get_os <- function(){
   tolower(os)
 }
 
-list.of.packages <- c("ggplot2", "RCurl", "reshape2", "data.table", "gsheet", "tidyverse", "lubridate", "scales", "rvest", "sf", "mapview", "raster", "ggmap", "dplyr")
+list.of.packages <- c("ggplot2", "RCurl", "reshape2", "data.table", "gsheet", "tidyverse", "lubridate", "scales", "rvest", "sf", "mapview", "raster", "ggmap", "dplyr", "patchwork")
 new.packages <- list.of.packages[!(list.of.packages %in% installed.packages()[,"Package"])]
 if(get_os()!="linux"){
   if(length(new.packages)) lapply(new.packages, function(x) install.packages(x, repos="http://cran.rstudio.com/", dep = TRUE, ask=FALSE, type="binary"))
@@ -34,8 +34,6 @@ library(tidyverse)
 library(lubridate)
 library(scales)
 library(rvest)
-library(sf)
-library(mapview)
 library(raster)
 library(ggmap)
 library(dplyr)
@@ -155,6 +153,111 @@ current_ratio <-
   ggtitle(paste0("Total equipment loss ratio through ", Sys.Date())) +
   theme_light()
 ggsave("~/Github/Russia-Ukraine/Plots/current_ratio.jpg", current_ratio, device="jpg", width=6, height=5)
+
+####Monthly Rate and 90-Day Ratio
+#Reads the daily by-type files rather than the sheet, so that trucks, recon drones and ground robots can be left out.
+#In May 2026 Oryx recounted trucks and dropped the other two from its totals, which would look like a fall in losses.
+#The title, labels and dates are worked out from the data, so they stay right as the numbers change.
+tryCatch(local({
+  window <- 90
+  left_out <- "^Trucks|^Unmanned Aerial|^Reconnaissance Unmanned Aerial|^Unmanned Ground"
+
+  #An unreadable or incomplete day gives NA and is filled in from its neighbours below
+  counted <- function(day, who) {
+    total <- day$type_total[day$country == who & day$equipment_type == "All Types"]
+    if (length(total) == 1) total - sum(day$type_total[day$country == who & grepl(left_out, day$equipment_type)]) else NA_real_
+  }
+  type_files <- list.files("~/GitHub/Russia-Ukraine/data/byType", pattern="^\\d{4}-\\d{2}-\\d{2}\\.csv$", full.names=TRUE)
+  rate <- bind_rows(lapply(type_files, function(x) {
+    day <- data.table::fread(x, data.table=FALSE)
+    data.frame(Date=as.Date(substr(basename(x), 1, 10)), Russia=counted(day, "Russia"), Ukraine=counted(day, "Ukraine"))
+  }))
+  #Ukrainian recon drones were recorded as 1,950 instead of about 300 on these three days
+  rate$Ukraine[rate$Date %in% as.Date(c("2024-04-13", "2024-04-14", "2024-04-15"))] <- NA
+
+  rate <- rate %>%
+    tidyr::complete(Date=seq(min(Date), max(Date), by="day")) %>%
+    mutate(Russia = zoo::na.approx(Russia, na.rm=FALSE),
+           Ukraine = zoo::na.approx(Ukraine, na.rm=FALSE),
+           Russia_Recent = Russia - dplyr::lag(Russia, window),
+           Ukraine_Recent = Ukraine - dplyr::lag(Ukraine, window),
+           Whole_War = Russia/Ukraine,
+           Recent = ifelse(Russia_Recent > 0 & Ukraine_Recent > 0, Russia_Recent/Ukraine_Recent, NA)) %>%
+    dplyr::filter(!is.na(Recent))
+  latest <- tail(rate, 1)
+
+  as_ratio <- function(x) ifelse(x >= 1, paste0(signif(x, 2), ":1"), paste0("1:", signif(1/x, 2)))
+  #Moves two end labels apart when they would overlap
+  spread <- function(y, gap) if (abs(diff(y)) >= gap) y else mean(y) + c(-0.5, 0.5)*gap*ifelse(diff(y) < 0, -1, 1)
+
+  start <- as.Date("2022-05-01")
+  years <- scale_x_date(limits=c(start, latest$Date + 0.16*as.numeric(latest$Date - start)), expand=c(0, 0),
+                        breaks=seq(as.Date("2023-01-01"), latest$Date + 31, by="year"), date_labels="%Y")
+  plain <- theme_minimal(base_size=12) +
+    theme(plot.title=element_text(face="bold", size=16, colour="#191919"),
+          plot.subtitle=element_text(size=11, colour="#666666"),
+          plot.caption=element_text(size=9, colour="#666666", hjust=0),
+          plot.title.position="plot", plot.caption.position="plot",
+          plot.background=element_rect(fill="white", colour=NA),
+          panel.grid.minor=element_blank(), panel.grid.major.x=element_blank(),
+          panel.grid.major.y=element_line(colour="#e7e7e7", linewidth=0.3),
+          axis.text=element_text(colour="#666666"), axis.line.x=element_line(colour="#c2c2c2", linewidth=0.35),
+          legend.position="none")
+
+  monthly <- rate %>%
+    transmute(Date, Russia=Russia_Recent*30/window, Ukraine=Ukraine_Recent*30/window) %>%
+    pivot_longer(c("Russia", "Ukraine"), names_to="Country", values_to="Losses")
+  monthly_ends <- monthly[monthly$Date == latest$Date, ]
+  label_gap <- 0.075*max(monthly$Losses)
+  monthly_ends$Label <- spread(monthly_ends$Losses, label_gap)
+  monthly_ends$Label <- monthly_ends$Label + max(0, label_gap/2 - min(monthly_ends$Label))
+
+  monthly_plot <- ggplot(monthly, aes(Date, Losses, colour=Country)) +
+    geom_line(linewidth=0.8) +
+    geom_point(data=monthly_ends, size=2.4) +
+    geom_text(data=monthly_ends, aes(y=Label, label=paste(Country, round(Losses))), hjust=0, nudge_x=18, size=3.4, colour="#191919") +
+    annotate("text", x=as.Date("2023-04-20"), y=c(430, 38), label=c("Russia", "Ukraine"), hjust=0, size=3.6, colour="#191919") +
+    years +
+    scale_y_continuous(limits=c(0, NA), expand=expansion(mult=c(0, 0.05))) +
+    scale_colour_manual(values=country_colors) +
+    labs(x=NULL, y=NULL, subtitle=paste0("Losses documented per month (trailing ", window, " days)")) +
+    plain + theme(axis.text.x=element_blank(), plot.margin=margin(4, 0, 0, 0))
+
+  ratio_ends <- data.frame(Date=latest$Date, Name=c("Whole war", paste("Last", window, "days")), Ratio=c(latest$Whole_War, latest$Recent),
+                           Point=c("#a8a8a8", "#191919"), Text=c("#666666", "#191919"), Face=c("plain", "bold"))
+  ratio_ends$Label <- exp(spread(log(ratio_ends$Ratio), log(1.5)))
+
+  ratio_plot <- ggplot(rate, aes(Date)) +
+    geom_hline(yintercept=1, colour="#666666", linewidth=0.5, linetype="22") +
+    geom_line(aes(y=Whole_War), colour="#a8a8a8", linewidth=0.8) +
+    geom_line(aes(y=Recent), colour="#191919", linewidth=0.9) +
+    geom_point(data=ratio_ends, aes(y=Ratio), colour=ratio_ends$Point, size=2.4) +
+    geom_text(data=ratio_ends, aes(y=Label, label=paste0(Name, "\n", as_ratio(Ratio))), hjust=0, nudge_x=18, size=3.4, lineheight=0.95,
+              colour=ratio_ends$Text, fontface=ratio_ends$Face) +
+    annotate("text", x=as.Date("2022-05-20"), y=0.87, label="Below the line, Ukraine is losing more", hjust=0, size=3.3, colour="#666666") +
+    years +
+    scale_y_log10(breaks=c(1/10, 1/5, 1/3, 1/2, 1, 2, 4, 8), labels=c("1:10", "1:5", "1:3", "1:2", "1:1", "2:1", "4:1", "8:1")) +
+    labs(x=NULL, y=NULL, subtitle="Russian losses for each Ukrainian loss (log scale)") +
+    plain + theme(plot.margin=margin(16, 0, 4, 0))
+
+  headline <- if (latest$Recent < 0.95) {
+    "Documented Ukrainian losses have overtaken Russian losses"
+  } else if (latest$Recent > 1.05) {
+    "Documented Russian losses are running above Ukrainian losses"
+  } else {
+    "Documented losses are running about level"
+  }
+
+  current_rate <- patchwork::wrap_plots(monthly_plot, ratio_plot, ncol=1, heights=c(1, 1.15)) +
+    patchwork::plot_annotation(
+      title=headline,
+      subtitle=paste0("The whole-war ratio reads ", as_ratio(latest$Whole_War), ". The last ", window, " days read ", as_ratio(latest$Recent), "."),
+      caption=paste0("Oryx, through ", sub("^0", "", format(latest$Date, "%d %b %Y")),
+                     ". Excludes trucks, recon drones and ground robots, which Oryx recounted or dropped in May 2026.\n",
+                     "These are documented losses, not all losses: a shift in what gets filmed would also move these lines."),
+      theme=plain + theme(plot.margin=margin(14, 16, 10, 14)))
+  ggsave("~/Github/Russia-Ukraine/Plots/current_rate.jpg", current_rate, device="jpg", width=8, height=6.4, dpi=225)
+}), error=function(e) message("Monthly rate chart failed: ", conditionMessage(e)))
 
 ####Destroyed
 destroyed_melt <- reshape2::melt(equipment_losses[,c("Date", "Russia_Destroyed", "Ukraine_Destroyed")], id.var="Date")
